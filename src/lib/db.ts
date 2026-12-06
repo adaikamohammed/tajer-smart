@@ -159,6 +159,12 @@ export async function initTablesIfMissing() {
     await query`UPDATE transactions SET user_id = 'admin213@gmail.com' WHERE user_id IS NULL;`;
     await query`UPDATE deleted_items SET user_id = 'admin213@gmail.com' WHERE user_id IS NULL;`;
 
+    // ─── المزامنة التفاضلية: ختم آخر تعديل لكل صف لتقليل نقل البيانات ───
+    // إضافة آمنة بالكامل: عمود جديد لا يمسّ أي بيانات موجودة، والصفوف القديمة تأخذ وقت التهجير
+    await query`ALTER TABLE contacts     ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();`;
+    await query`ALTER TABLE products     ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();`;
+    await query`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();`;
+
     isDbInitialized = true;
     return true;
   } catch (err) {

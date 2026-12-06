@@ -9,6 +9,7 @@ import {
   deleteReceipt, formatDateLatin, getReceipts, smartMatchText,
 } from '@/lib/store';
 import { queueDeletedContact, subscribeToCloudChanges, syncStoreWithVercelCloud } from '@/lib/cloud-sync';
+import { compressImageFile } from '@/lib/image-compress';
 import { toast } from '@/components/Toast';
 import {
   Users, UserPlus, Phone, MessageCircle,
@@ -110,19 +111,18 @@ export default function ContactsPage() {
     }
   };
 
-  const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) { toast('حجم الصورة كبير جداً', 'warning'); return; }
+    if (file.size > 10 * 1024 * 1024) { toast('حجم الصورة كبير جداً', 'warning'); return; }
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      if (event.target?.result) {
-        setPhotoUrl(event.target.result as string);
-        toast('تم رفع ومعاينة الصورة بنجاح! 📷', 'success');
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFile(file);
+      setPhotoUrl(compressed);
+      toast('تم رفع وضغط الصورة بنجاح! 📷', 'success');
+    } catch {
+      toast('تعذّر معالجة الصورة، حاول مجدداً', 'error');
+    }
   };
 
   const openAddModal = () => {

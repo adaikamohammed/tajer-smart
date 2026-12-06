@@ -29,6 +29,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const {
       user_id,
+      since = null,
       contacts = [],
       products = [],
       transactions = [],
@@ -39,6 +40,13 @@ export async function POST(req: Request) {
 
     const userId = (user_id || 'admin213@gmail.com').trim().toLowerCase();
     const isFawzi = userId === 'admin213@gmail.com';
+
+    // ─── المزامنة التفاضلية: نُرجِع فقط ما تغيّر منذ آخر مزامنة ناجحة ───
+    // نطرح دقيقتين كهامش أمان ضد فروق التوقيت ولئلا يُفوَّت أي صف كُتب أثناء المزامنة.
+    // عند غياب since (أول مزامنة / جهاز جديد) يبقى null فيُحمَّل كل شيء كالسابق تماماً.
+    const sinceParam: string | null = since
+      ? new Date(new Date(since).getTime() - 2 * 60 * 1000).toISOString()
+      : null;
 
     const delC  = (deleted_contacts  as string[]).filter(Boolean);
     const delP  = (deleted_products  as string[]).filter(Boolean);
@@ -113,7 +121,18 @@ export async function POST(req: Request) {
           category     = EXCLUDED.category,
           location     = EXCLUDED.location,
           credit_limit = EXCLUDED.credit_limit,
-          balance      = EXCLUDED.balance;
+          balance      = EXCLUDED.balance,
+          updated_at   = CASE WHEN
+               contacts.name         IS DISTINCT FROM EXCLUDED.name
+            OR contacts.phone        IS DISTINCT FROM EXCLUDED.phone
+            OR contacts.photo_url    IS DISTINCT FROM EXCLUDED.photo_url
+            OR contacts.type         IS DISTINCT FROM EXCLUDED.type
+            OR contacts.notes        IS DISTINCT FROM EXCLUDED.notes
+            OR contacts.category     IS DISTINCT FROM EXCLUDED.category
+            OR contacts.location     IS DISTINCT FROM EXCLUDED.location
+            OR contacts.credit_limit IS DISTINCT FROM EXCLUDED.credit_limit
+            OR contacts.balance      IS DISTINCT FROM EXCLUDED.balance
+            THEN NOW() ELSE contacts.updated_at END;
       `));
     }
 
@@ -140,7 +159,21 @@ export async function POST(req: Request) {
           stock_quantity    = EXCLUDED.stock_quantity,
           min_stock_alert   = EXCLUDED.min_stock_alert,
           expiry_date       = EXCLUDED.expiry_date,
-          expiry_alert_days = EXCLUDED.expiry_alert_days;
+          expiry_alert_days = EXCLUDED.expiry_alert_days,
+          updated_at        = CASE WHEN
+               products.name            IS DISTINCT FROM EXCLUDED.name
+            OR products.barcode         IS DISTINCT FROM EXCLUDED.barcode
+            OR products.photo_url       IS DISTINCT FROM EXCLUDED.photo_url
+            OR products.category        IS DISTINCT FROM EXCLUDED.category
+            OR products.unit_type       IS DISTINCT FROM EXCLUDED.unit_type
+            OR products.pack_quantity   IS DISTINCT FROM EXCLUDED.pack_quantity
+            OR products.cost_price      IS DISTINCT FROM EXCLUDED.cost_price
+            OR products.retail_price    IS DISTINCT FROM EXCLUDED.retail_price
+            OR products.retail_price_2  IS DISTINCT FROM EXCLUDED.retail_price_2
+            OR products.stock_quantity  IS DISTINCT FROM EXCLUDED.stock_quantity
+            OR products.min_stock_alert IS DISTINCT FROM EXCLUDED.min_stock_alert
+            OR products.expiry_date     IS DISTINCT FROM EXCLUDED.expiry_date
+            THEN NOW() ELSE products.updated_at END;
       `));
     }
 
@@ -173,7 +206,22 @@ export async function POST(req: Request) {
             items_count      = EXCLUDED.items_count,
             status           = EXCLUDED.status,
             notes            = EXCLUDED.notes,
-            created_at       = COALESCE(transactions.created_at, EXCLUDED.created_at);
+            created_at       = COALESCE(transactions.created_at, EXCLUDED.created_at),
+            updated_at       = CASE WHEN
+                 transactions.tx_type          IS DISTINCT FROM EXCLUDED.tx_type
+              OR transactions.contact_id       IS DISTINCT FROM EXCLUDED.contact_id
+              OR transactions.contact_name     IS DISTINCT FROM EXCLUDED.contact_name
+              OR transactions.total_amount     IS DISTINCT FROM EXCLUDED.total_amount
+              OR transactions.paid_amount      IS DISTINCT FROM EXCLUDED.paid_amount
+              OR transactions.debt_amount      IS DISTINCT FROM EXCLUDED.debt_amount
+              OR transactions.previous_balance IS DISTINCT FROM EXCLUDED.previous_balance
+              OR transactions.final_balance    IS DISTINCT FROM EXCLUDED.final_balance
+              OR transactions.subtotal_amount  IS DISTINCT FROM EXCLUDED.subtotal_amount
+              OR transactions.total_discount   IS DISTINCT FROM EXCLUDED.total_discount
+              OR transactions.items_count      IS DISTINCT FROM EXCLUDED.items_count
+              OR transactions.status           IS DISTINCT FROM EXCLUDED.status
+              OR transactions.notes            IS DISTINCT FROM EXCLUDED.notes
+              THEN NOW() ELSE transactions.updated_at END;
         `;
         if (tx.items?.length > 0) {
           // مسح أي سجلات قديمة للمعاملة في القاعدة قبل إعادة الإدخال النظيف لمنع التكرار
@@ -190,24 +238,33 @@ export async function POST(req: Request) {
       }));
     }
 
-    // ─── 4. إرجاع البيانات المفلترة — معزولة كلياً لكل تاجر ───
-    const [cloudContacts, cloudProducts, cloudTx, cloudItems] = await Promise.all([
+    // ─── 4. إرجاع البيانات — معزولة كلياً لكل تاجر، وتفاضلية عند توفّر since ───
+    // الشرط (sinceParam IS NULL OR updated_at > sinceParam):
+    //   • عند أول مزامنة (null) يُرجِع كل شيء كالسابق تماماً (متوافق رجعياً).
+    //   • عند توفّر since يُرجِع فقط الصفوف التي تغيّرت فعلياً ⇐ تقليل نقل البيانات.
+    const [cloudContacts, cloudProducts, cloudTx] = await Promise.all([
       isFawzi
-        ? query`SELECT * FROM contacts WHERE (user_id = 'admin213@gmail.com' OR user_id IS NULL) AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='contact') ORDER BY created_at DESC;`
-        : query`SELECT * FROM contacts WHERE user_id = ${userId} AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='contact' AND user_id = ${userId}) ORDER BY created_at DESC;`,
+        ? query`SELECT * FROM contacts WHERE (user_id = 'admin213@gmail.com' OR user_id IS NULL) AND (${sinceParam}::timestamptz IS NULL OR updated_at > ${sinceParam}::timestamptz) AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='contact') ORDER BY created_at DESC;`
+        : query`SELECT * FROM contacts WHERE user_id = ${userId} AND (${sinceParam}::timestamptz IS NULL OR updated_at > ${sinceParam}::timestamptz) AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='contact' AND user_id = ${userId}) ORDER BY created_at DESC;`,
 
       isFawzi
-        ? query`SELECT * FROM products WHERE (user_id = 'admin213@gmail.com' OR user_id IS NULL) AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='product') ORDER BY created_at DESC;`
-        : query`SELECT * FROM products WHERE user_id = ${userId} AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='product' AND user_id = ${userId}) ORDER BY created_at DESC;`,
+        ? query`SELECT * FROM products WHERE (user_id = 'admin213@gmail.com' OR user_id IS NULL) AND (${sinceParam}::timestamptz IS NULL OR updated_at > ${sinceParam}::timestamptz) AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='product') ORDER BY created_at DESC;`
+        : query`SELECT * FROM products WHERE user_id = ${userId} AND (${sinceParam}::timestamptz IS NULL OR updated_at > ${sinceParam}::timestamptz) AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='product' AND user_id = ${userId}) ORDER BY created_at DESC;`,
 
       isFawzi
-        ? query`SELECT * FROM transactions WHERE (user_id = 'admin213@gmail.com' OR user_id IS NULL) AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='transaction') ORDER BY created_at DESC;`
-        : query`SELECT * FROM transactions WHERE user_id = ${userId} AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='transaction' AND user_id = ${userId}) ORDER BY created_at DESC;`,
-
-      isFawzi
-        ? query`SELECT * FROM transaction_items WHERE transaction_id IN (SELECT id FROM transactions WHERE user_id = 'admin213@gmail.com' OR user_id IS NULL);`
-        : query`SELECT * FROM transaction_items WHERE transaction_id IN (SELECT id FROM transactions WHERE user_id = ${userId});`,
+        ? query`SELECT * FROM transactions WHERE (user_id = 'admin213@gmail.com' OR user_id IS NULL) AND (${sinceParam}::timestamptz IS NULL OR updated_at > ${sinceParam}::timestamptz) AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='transaction') ORDER BY created_at DESC;`
+        : query`SELECT * FROM transactions WHERE user_id = ${userId} AND (${sinceParam}::timestamptz IS NULL OR updated_at > ${sinceParam}::timestamptz) AND id NOT IN (SELECT id FROM deleted_items WHERE entity_type='transaction' AND user_id = ${userId}) ORDER BY created_at DESC;`,
     ]);
+
+    // عناصر العمليات: نحمّل فقط عناصر العمليات المُعادة (لا كل التاريخ) لتقليل النقل
+    const returnedTxIds = (cloudTx as any[]).map((t: any) => t.id);
+    const cloudItems = returnedTxIds.length > 0
+      ? await query`SELECT * FROM transaction_items WHERE transaction_id = ANY(${returnedTxIds}::text[]);`
+      : [];
+
+    // ختم وقت السيرفر — يحفظه العميل ويرسله كـ since في المزامنة التالية (لا نعتمد على ساعة الجهاز)
+    const nowRows = await query`SELECT NOW() AS server_time;`;
+    const serverTime = (nowRows as any[])[0]?.server_time;
 
     const fullTransactions = (cloudTx as any[]).map((tx: any) => {
       const rawItems = (cloudItems as any[]).filter((it: any) => it.transaction_id === tx.id);
@@ -234,6 +291,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       success: true,
+      server_time:  serverTime,
+      delta:        Boolean(sinceParam),
       contacts:     cloudContacts,
       products:     cloudProducts,
       transactions: fullTransactions,

@@ -7,6 +7,7 @@ import {
   printThermalReceipt, generateReceiptNumber, smartMatchText,
 } from '@/lib/store';
 import { queueDeletedProduct, subscribeToCloudChanges, syncStoreWithVercelCloud, clearAllStoreDataAndCloud } from '@/lib/cloud-sync';
+import { compressImageFile } from '@/lib/image-compress';
 import { toast } from '@/components/Toast';
 import {
   Package, Plus, Search, X,
@@ -109,19 +110,18 @@ export default function InventoryPage() {
     return () => unsubscribe();
   }, []);
 
-  const handleProductImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleProductImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) { toast('حجم الصورة كبير جداً', 'warning'); return; }
+    if (file.size > 10 * 1024 * 1024) { toast('حجم الصورة كبير جداً', 'warning'); return; }
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      if (event.target?.result) {
-        setPhotoUrl(event.target.result as string);
-        toast('تم رفع ومعاينة صورة المنتج بنجاح! 📷', 'success');
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFile(file);
+      setPhotoUrl(compressed);
+      toast('تم رفع وضغط صورة المنتج بنجاح! 📷', 'success');
+    } catch {
+      toast('تعذّر معالجة الصورة، حاول مجدداً', 'error');
+    }
   };
 
   const openAddModal = () => {

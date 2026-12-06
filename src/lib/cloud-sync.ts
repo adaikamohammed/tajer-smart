@@ -103,6 +103,10 @@ export async function syncStoreWithVercelCloud(): Promise<{
     const deletedProducts:     string[] = getLocalData(DELETED_KEYS.PRODUCTS, []);
     const deletedTransactions: string[] = getLocalData(DELETED_KEYS.TRANSACTIONS, []);
 
+    // وقت آخر مزامنة ناجحة (ختمه السيرفر) — يُرسل كـ since لتحميل ما تغيّر فقط.
+    // فارغ ⇐ أول مزامنة / جهاز جديد ⇐ تحميل كامل تلقائياً (متوافق رجعياً وآمن).
+    const lastSyncAt: string = getLocalData<string>('tajer_last_sync_at', '');
+
     // ─── استرجاع تلقائي للأوصال الحرارية التي فُقدت معاملاتها قبل المزامنة ───
     const localReceiptsForSync: Receipt[] = getLocalData('tajer_smart_receipts_v1', []);
     const txIdSet = new Set(localTx.map(t => t.id));
@@ -148,6 +152,7 @@ export async function syncStoreWithVercelCloud(): Promise<{
         signal: controller.signal,
         body: JSON.stringify({
           user_id:              getActiveUserEmail(),
+          since:                lastSyncAt || null,
           contacts:             localContacts,
           products:             localProducts,
           transactions:         allTxToSend,
@@ -304,6 +309,13 @@ export async function syncStoreWithVercelCloud(): Promise<{
       clearLocalDataCache();
       notifySubs();
     }
+
+    // حفظ ختم وقت السيرفر لتصبح المزامنة القادمة تفاضلية (تحميل ما تغيّر فقط).
+    // نحفظه فقط عند ورود قيمة صحيحة من السيرفر حتى لا نفوّت أي بيانات.
+    if (data.server_time) {
+      setLocalData('tajer_last_sync_at', String(data.server_time));
+    }
+
     lastSyncTimestamp = Date.now();
     updateStatus('synced');
 
@@ -344,6 +356,8 @@ export async function clearAllStoreDataAndCloud(): Promise<boolean> {
     setLocalData(DELETED_KEYS.CONTACTS, []);
     setLocalData(DELETED_KEYS.PRODUCTS, []);
     setLocalData(DELETED_KEYS.TRANSACTIONS, []);
+    // تصفير ختم المزامنة ليُعاد التحميل الكامل في المزامنة التالية
+    setLocalData('tajer_last_sync_at', '');
     await fetch('/api/reset-db', { method: 'POST' });
     notifySubs();
     updateStatus('synced');
