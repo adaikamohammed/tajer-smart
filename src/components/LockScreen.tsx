@@ -30,12 +30,6 @@ export default function LockScreen() {
             </span>
           </div>
 
-          {/* المبلغ المطلوب */}
-          <div className="rounded-2xl bg-rose-950/50 border-2 border-rose-700 p-4 text-center">
-            <p className="text-xs font-bold text-rose-200 mb-1">المبلغ المطلوب لإعادة الفتح</p>
-            <p className="text-4xl font-black text-white tracking-wider">{info.amount}</p>
-          </div>
-
           {/* نص الرسالة الكامل — خط واضح وقابل للتمرير */}
           <div className="rounded-2xl bg-slate-800/80 border border-slate-700 p-5">
             <div className="flex items-center gap-2 mb-3 text-amber-300">
