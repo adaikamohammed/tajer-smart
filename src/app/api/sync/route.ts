@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getNeonSql, getDbConnectionString, getAvailableDbKeys, initTablesIfMissing } from '@/lib/db';
+import { isAccountFrozen, DEFAULT_LOCK_INFO } from '@/lib/access-control';
 
 export async function GET() {
   const dbUrl = getDbConnectionString();
@@ -40,6 +41,17 @@ export async function POST(req: Request) {
 
     const userId = (user_id || 'admin213@gmail.com').trim().toLowerCase();
     const isFawzi = userId === 'admin213@gmail.com';
+
+    // ─── حساب مقفول: رفض المزامنة (قفل الوصول) دون مسّ أي بيانات في القاعدة ───
+    // لا حذف ولا تعديل — البيانات تبقى محفوظة بالكامل وتُستعاد فور رفع القفل.
+    if (isAccountFrozen(userId)) {
+      return NextResponse.json({
+        success: false,
+        locked: true,
+        code: 'ACCOUNT_LOCKED',
+        error: DEFAULT_LOCK_INFO.title,
+      }, { status: 403 });
+    }
 
     // ─── المزامنة التفاضلية: نُرجِع فقط ما تغيّر منذ آخر مزامنة ناجحة ───
     // نطرح دقيقتين كهامش أمان ضد فروق التوقيت ولئلا يُفوَّت أي صف كُتب أثناء المزامنة.

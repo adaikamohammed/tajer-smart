@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { setLocalData, clearLocalDataCache, initStorageIfEmpty } from '@/lib/store';
+import { isAccountFrozen } from '@/lib/access-control';
+import LockScreen from '@/components/LockScreen';
 import { toast } from '@/components/Toast';
 import { Mail, Lock, ArrowLeft, ShieldCheck } from 'lucide-react';
 
@@ -10,11 +12,18 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [locked, setLocked] = useState(false);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
 
     const cleanEmail = email.trim().toLowerCase();
+
+    // ─── حساب مقفول: منع الدخول نهائياً وعرض شاشة القفل (دون أي مساس بالبيانات) ───
+    if (isAccountFrozen(cleanEmail)) {
+      setLocked(true);
+      return;
+    }
 
     if (cleanEmail === 'admin213@gmail.com' && password === '123456') {
       const merchantData = {
@@ -52,6 +61,8 @@ export default function LoginPage() {
       toast('البريد الإلكتروني أو كلمة المرور غير صحيحة!', 'error');
     }
   };
+
+  if (locked) return <LockScreen />;
 
   return (
     <div className="min-h-[80vh] flex items-center justify-center p-2">

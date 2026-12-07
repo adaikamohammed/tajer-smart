@@ -2,6 +2,9 @@
 
 import { useEffect, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import { getActiveUser } from '@/lib/store';
+import { isAccountFrozen } from '@/lib/access-control';
+import LockScreen from '@/components/LockScreen';
 
 // ── التحقق المبكر الفوري من الجلسة — متزامن 100%، بدون useEffect، بدون سبينر ──
 function isSessionActive(): boolean {
@@ -36,6 +39,15 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
       router.replace('/login');
     }
   }, [pathname, router]);
+
+  // ─── حساب مقفول: عرض شاشة القفل فوراً (أونلاين وأوفلاين) دون المساس بأي بيانات ───
+  // الفحص متزامن ومن حزمة التطبيق، لذا يعمل حتى بدون إنترنت. لا يُحذف أو يُمسح شيء.
+  if (typeof window !== 'undefined') {
+    const user = getActiveUser();
+    if (user && isAccountFrozen(user.email)) {
+      return <LockScreen />;
+    }
+  }
 
   // غير مسجل: لا شيء يُعرض (التوجيه يحدث فوراً في useEffect)
   if (pathname !== '/login' && !isSessionActive()) return null;
